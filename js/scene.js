@@ -386,30 +386,52 @@ export class Viewer {
 
   /* ---------- 視角 ---------- */
 
-  fit() {
-    const s = this.model?.sizeM || 400;
-    this.setView('iso', s);
+  fit() { this.setView('iso'); }
+
+  /** 取模型外接球，算出剛好框住整個場景所需的相機距離 */
+  _frame() {
+    const box = new THREE.Box3().setFromObject(this.root);
+    if (box.isEmpty()) return null;
+    const sph = box.getBoundingSphere(new THREE.Sphere());
+    if (!(sph.radius > 0)) return null;
+    const vFov = THREE.MathUtils.degToRad(this.camera.fov);
+    const hFov = 2 * Math.atan(Math.tan(vFov / 2) * Math.max(0.2, this.camera.aspect));
+    const dist = Math.max(sph.radius / Math.sin(vFov / 2), sph.radius / Math.sin(hFov / 2)) * 1.08;
+    return { center: sph.center, radius: sph.radius, dist };
   }
 
   setView(kind, sizeOverride) {
     const base = sizeOverride || this.model?.sizeM || 400;
-    // 相機距離同時考慮基地邊長與最高建物，避免在高樓密集區落入建築物內部
-    const tall = this.model?.stats?.maxTop || 0;
-    const s = Math.max(base, tall * 1.9);
     const c = this.controls, cam = this.camera;
-    c.target.set(0, Math.min(tall * 0.35, base * 0.3), 0);
+    const f = this._frame();
+
+    if (kind === 'iso' || kind === 'reset' || !kind) {
+      if (f) {
+        const dir = kind === 'reset'
+          ? new THREE.Vector3(0.58, 0.62, 0.78).normalize()
+          : new THREE.Vector3(0.62, 0.56, 0.62).normalize();
+        c.target.copy(f.center);
+        cam.position.copy(f.center).addScaledVector(dir, f.dist);
+        cam.updateProjectionMatrix();
+        c.update();
+        return;
+      }
+      cam.position.set(base * 0.62, base * 0.56, base * 0.62);
+      c.target.set(0, 0, 0);
+      cam.updateProjectionMatrix();
+      c.update();
+      return;
+    }
+
     if (kind === 'top') {
-      cam.position.set(0, Math.max(base * 1.35, tall * 2.2), 0.001);
+      const h = f ? f.center.y + f.dist : base * 1.35;
+      cam.position.set(0, h, 0.001);
       c.target.set(0, 0, 0);
     } else if (kind === 'street') {
       // 人眼視角固定以基地尺度取景，不受高樓影響
       const g = this.model?.terrain?.sample(0, -base * 0.35) ?? 0;
       cam.position.set(0, g + 1.7, base * 0.35);
       c.target.set(0, (this.model?.terrain?.sample(0, 0) ?? 0) + 6, 0);
-    } else if (kind === 'reset') {
-      cam.position.set(s * 0.75, s * 0.8, s * 1.0);
-    } else { // iso
-      cam.position.set(s * 0.62, s * 0.56, s * 0.62);
     }
     cam.updateProjectionMatrix();
     c.update();
