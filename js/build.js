@@ -3,7 +3,62 @@
  *   產出的 model 同時供 3D 場景、DXF、GeoJSON 使用
  * ========================================================================= */
 
-import { openRing, ensureCCW, ensureCW, polylineLength, simplify, pointInPolygon } from './util.js';
+import {
+  openRing, ensureCCW, ensureCW, polylineLength, simplify, pointInPolygon,
+  clipSegment, clipPolygonToBox,
+} from './util.js';
+
+/* ---------- 裁切至擷取範圍 ---------------------------------------------
+ * 穿越基地的長路線與大面積分區若整條輸出，會讓 DXF 的圖面範圍遠超過基地，
+ * 在 CAD 中縮放全圖時幾乎無法作業，因此於此一律裁切至 SITE_BBOX 四邊。
+ * 建築物不裁切，保持完整輪廓。
+ * --------------------------------------------------------------------- */
+
+const lerp3 = (a, b, t) => ({
+  x: a.x + (b.x - a.x) * t,
+  y: a.y + (b.y - a.y) * t,
+  z: (a.z ?? 0) + ((b.z ?? 0) - (a.z ?? 0)) * t,
+});
+
+/** 將一條帶狀路段裁切成數段，中心線與左右邊線同步處理 */
+function clipRibbon(r, box) {
+  const res = [];
+  let cur = null;
+  const at = (i, j, t) => ({
+    c: lerp3(r.center[i], r.center[j], t),
+    l: lerp3(r.left[i], r.left[j], t),
+    g: lerp3(r.right[i], r.right[j], t),
+  });
+  for (let i = 0; i < r.center.length - 1; i++) {
+    const seg = clipSegment(r.center[i], r.center[i + 1], box);
+    if (!seg) { cur = null; continue; }
+    const [t0, t1] = seg;
+    const a = at(i, i + 1, t0), b = at(i, i + 1, t1);
+    if (!cur || t0 > 0) {
+      cur = { center: [a.c], left: [a.l], right: [a.g] };
+      res.push(cur);
+    }
+    cur.center.push(b.c); cur.left.push(b.l); cur.right.push(b.g);
+    if (t1 < 1) cur = null;
+  }
+  return res.filter(s => s.center.length >= 2)
+            .map(s => ({ ...r, center: s.center, left: s.left, right: s.right }));
+}
+
+/** 裁切單純的三維折線 */
+function clipLine3(pts, box) {
+  const res = []; let cur = null;
+  for (let i = 0; i < pts.length - 1; i++) {
+    const seg = clipSegment(pts[i], pts[i + 1], box);
+    if (!seg) { cur = null; continue; }
+    const [t0, t1] = seg;
+    const a = lerp3(pts[i], pts[i + 1], t0), b = lerp3(pts[i], pts[i + 1], t1);
+    if (!cur || t0 > 0) { cur = [a]; res.push(cur); }
+    cur.push(b);
+    if (t1 < 1) cur = null;
+  }
+  return res.filter(s => s.length >= 2);
+}
 
 /* ---------- 共用 ------------------------------------------------------- */
 
@@ -191,8 +246,11 @@ export function buildModel(data, proj, terrain, size, params, extras = {}) {
     };
   };
 
-  for (const f of roads) m.roads.push(makeRibbon(f, f.tunnel ? 'ROADS_TUNNEL' : f.bridge ? 'ROADS_BRIDGE' : 'ROADS_EDGE'));
-  for (const f of rails) m.railways.push(makeRibbon(f, f.bridge ? 'RAILWAYS_BRIDGE' : 'RAILWAYS_CENTER'));
+  // 先以完整幾何建帶狀面（斜坡銜接需要完整線形），再裁切至範圍
+  const rawRoads = roads.map(f => makeRibbon(f, f.tunnel ? 'ROADS_TUNNEL' : f.bridge ? 'ROADS_BRIDGE' : 'ROADS_EDGE'));
+  const rawRails = rails.map(f => makeRibbon(f, f.bridge ? 'RAILWAYS_BRIDGE' : 'RAILWAYS_CENTER'));
+  for (const r of rawRoads) m.roads.push(...clipRibbon(r, box));
+  for (const r of rawRails) m.railways.push(...clipRibbon(r, box));
 
   /* --- 橋墩 --- */
   for (const r of m.roads.concat(m.railways)) {
@@ -217,18 +275,25 @@ export function buildModel(data, proj, terrain, size, params, extras = {}) {
       if (f.isArea === false || !f.outer) {
         if (f.line) {
           const xy = toXY(proj, f.line);
-          if (xy.length >= 2 && intersectsBox(xy, box)) {
-            target.push({ id: f.id, tags: f.tags, line: xy.map(p => ({ ...p, z: Z(p.x, p.y) + drapeOffset })), isLine: true, width: f.width || 6, name: f.name || '' });
+          if (xy.length < 2 || !intersectsBox(xy, box)) continue;
+          const draped = xy.map(p => ({ ...p, z: Z(p.x, p.y) + drapeOffset }));
+          for (const piece of clipLine3(draped, box)) {
+            target.push({ id: f.id, tags: f.tags, line: piece, isLine: true, width: f.width || 6, name: f.name || '' });
           }
         }
         continue;
       }
-      const outer = simplify(openRing(toXY(proj, f.outer)), 0.4);
-      if (outer.length < 3 || !intersectsBox(outer, box)) continue;
-      const inners = (f.inners || []).map(r => openRing(toXY(proj, r))).filter(r => r.length >= 3);
+      const outer0 = simplify(openRing(toXY(proj, f.outer)), 0.4);
+      if (outer0.length < 3 || !intersectsBox(outer0, box)) continue;
+      // 面狀圖層裁切至範圍，避免國家公園、河川區等大面積要素整塊帶出
+      const outer = clipPolygonToBox(ensureCCW(outer0), box);
+      if (outer.length < 3) continue;
+      const inners = (f.inners || [])
+        .map(r => clipPolygonToBox(ensureCW(openRing(toXY(proj, r))), box))
+        .filter(r => r.length >= 3);
       target.push({
         id: f.id, tags: f.tags, name: f.name || '',
-        outer: ensureCCW(outer), inners: inners.map(ensureCW),
+        outer, inners,
         z: terrain.minAlong(outer) + drapeOffset, isLine: false,
       });
     }
@@ -273,11 +338,12 @@ export function buildModel(data, proj, terrain, size, params, extras = {}) {
     buildings: m.buildings.length,
     buildingsSloped: m.buildings.filter(b => b.sloped).length,
     customBuildings: m.customBuildings.length,
-    roads: m.roads.length,
-    roadsElevated: m.roads.filter(r => r.bridge).length,
-    roadsTunnel: m.roads.filter(r => r.tunnel).length,
-    railways: m.railways.length,
-    railsElevated: m.railways.filter(r => r.bridge).length,
+    // 以裁切前的路線條數計數，裁切只是把同一條路切成數段
+    roads: rawRoads.length,
+    roadsElevated: rawRoads.filter(r => r.bridge).length,
+    roadsTunnel: rawRoads.filter(r => r.tunnel).length,
+    railways: rawRails.length,
+    railsElevated: rawRails.filter(r => r.bridge).length,
     piers: m.piers.length,
     waters: m.waters.length,
     landuse: m.landuse.length,

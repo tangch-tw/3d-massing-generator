@@ -160,6 +160,43 @@ export function clipPolylineToBox(pts, box) {
   return segs;
 }
 
+/** Liang Barsky 線段裁切，回傳線段在矩形內的參數區間 [t0,t1]，完全在外則回傳 null */
+export function clipSegment(p0, p1, box) {
+  let t0 = 0, t1 = 1;
+  const dx = p1.x - p0.x, dy = p1.y - p0.y;
+  const p = [-dx, dx, -dy, dy];
+  const q = [p0.x - box.minX, box.maxX - p0.x, p0.y - box.minY, box.maxY - p0.y];
+  for (let k = 0; k < 4; k++) {
+    if (p[k] === 0) { if (q[k] < 0) return null; continue; }
+    const t = q[k] / p[k];
+    if (p[k] < 0) { if (t > t1) return null; if (t > t0) t0 = t; }
+    else { if (t < t0) return null; if (t < t1) t1 = t; }
+  }
+  return [t0, t1];
+}
+
+/** Sutherland Hodgman 多邊形裁切至矩形 */
+export function clipPolygonToBox(ring, box) {
+  const lerpX = (a, b, x) => ({ x, y: a.y + (b.y - a.y) * ((x - a.x) / ((b.x - a.x) || 1e-12)) });
+  const lerpY = (a, b, y) => ({ y, x: a.x + (b.x - a.x) * ((y - a.y) / ((b.y - a.y) || 1e-12)) });
+  const pass = (poly, inside, inter) => {
+    const out = [];
+    for (let i = 0; i < poly.length; i++) {
+      const cur = poly[i], prev = poly[(i + poly.length - 1) % poly.length];
+      const ci = inside(cur), pi = inside(prev);
+      if (ci) { if (!pi) out.push(inter(prev, cur)); out.push(cur); }
+      else if (pi) out.push(inter(prev, cur));
+    }
+    return out;
+  };
+  let r = ring;
+  r = pass(r, p => p.x >= box.minX, (a, b) => lerpX(a, b, box.minX)); if (r.length < 3) return [];
+  r = pass(r, p => p.x <= box.maxX, (a, b) => lerpX(a, b, box.maxX)); if (r.length < 3) return [];
+  r = pass(r, p => p.y >= box.minY, (a, b) => lerpY(a, b, box.minY)); if (r.length < 3) return [];
+  r = pass(r, p => p.y <= box.maxY, (a, b) => lerpY(a, b, box.maxY));
+  return r.length >= 3 ? r : [];
+}
+
 /** 將多段線往兩側加寬成多邊形（簡化的緩衝，足夠作為道路面） */
 export function bufferPolyline(pts, width) {
   const h = width / 2, left = [], right = [];
