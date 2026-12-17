@@ -48,6 +48,11 @@ body{
 .brandtext p{margin:0; font-size:11px; color:var(--dim); font-family:"Times New Roman",serif; letter-spacing:.3px}
 .ver{margin-left:auto; font-size:11px; color:var(--dim); border:1px solid var(--line); border-radius:20px; padding:2px 8px}
 
+.org{
+  padding:7px 16px; font-size:12px; color:var(--green); font-weight:600;
+  border-bottom:1px solid var(--line); background:var(--bg); letter-spacing:.3px;
+}
+.hublink{text-decoration:none; display:inline-block; line-height:1.5}
 .scroll{flex:1; overflow-y:auto; overscroll-behavior:contain}
 .sec{padding:14px 16px; border-bottom:1px solid var(--line)}
 .sechead{display:flex; align-items:center; gap:8px; margin-bottom:10px}
