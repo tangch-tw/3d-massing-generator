@@ -267,7 +267,9 @@ export function buildModel(data, proj, terrain, size, params, extras = {}) {
   }
 
   /* --- 統計 --- */
+  const allB = m.buildings.concat(m.customBuildings);
   m.stats = {
+    maxTop: allB.length ? Math.max(...allB.map(b => b.top)) : 0,
     buildings: m.buildings.length,
     buildingsSloped: m.buildings.filter(b => b.sloped).length,
     customBuildings: m.customBuildings.length,

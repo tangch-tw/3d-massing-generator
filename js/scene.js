@@ -392,14 +392,19 @@ export class Viewer {
   }
 
   setView(kind, sizeOverride) {
-    const s = sizeOverride || this.model?.sizeM || 400;
+    const base = sizeOverride || this.model?.sizeM || 400;
+    // 相機距離同時考慮基地邊長與最高建物，避免在高樓密集區落入建築物內部
+    const tall = this.model?.stats?.maxTop || 0;
+    const s = Math.max(base, tall * 1.9);
     const c = this.controls, cam = this.camera;
-    c.target.set(0, 0, 0);
+    c.target.set(0, Math.min(tall * 0.35, base * 0.3), 0);
     if (kind === 'top') {
-      cam.position.set(0, s * 1.35, 0.001);
+      cam.position.set(0, Math.max(base * 1.35, tall * 2.2), 0.001);
+      c.target.set(0, 0, 0);
     } else if (kind === 'street') {
-      const g = this.model?.terrain?.sample(0, -s * 0.35) ?? 0;
-      cam.position.set(0, g + 1.7, s * 0.35);
+      // 人眼視角固定以基地尺度取景，不受高樓影響
+      const g = this.model?.terrain?.sample(0, -base * 0.35) ?? 0;
+      cam.position.set(0, g + 1.7, base * 0.35);
       c.target.set(0, (this.model?.terrain?.sample(0, 0) ?? 0) + 6, 0);
     } else if (kind === 'reset') {
       cam.position.set(s * 0.75, s * 0.8, s * 1.0);
