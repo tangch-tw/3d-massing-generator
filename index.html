@@ -1,0 +1,279 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>3D 量體生成器｜中國科技大學 規劃與設計學院</title>
+<meta name="description" content="建築設計課程用的真實街景 3D 量體生成器。選取基地範圍後擷取 OpenStreetMap 向量資料與內政部 20m DTM 地形，產生可供 Revit、Rhino、SketchUp 使用的 DXF、GLB、OBJ 與 GeoJSON，並可套疊國土測繪中心段籍圖與都市計畫分區。">
+<meta name="theme-color" content="#1f4d3d">
+<link rel="stylesheet" href="vendor/leaflet/leaflet.css">
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+
+<div class="app">
+
+  <!-- ===================== 側邊欄 ===================== -->
+  <aside class="side" id="side">
+    <header class="brand">
+      <div class="logo">量</div>
+      <div class="brandtext">
+        <h1>3D 量體生成器</h1>
+        <p>Massing Generator · BIM / 3D</p>
+      </div>
+      <span class="ver" id="ver">v3.0</span>
+    </header>
+
+    <div class="scroll">
+
+      <!-- 1 範圍選取 -->
+      <section class="sec">
+        <div class="sechead">
+          <h2><span class="num">1</span>範圍選取 Area Scope</h2>
+          <span class="pill" id="sizePill">350×350m</span>
+        </div>
+        <div class="grid2" id="scopeModes">
+          <button class="mbtn on" data-mode="center">中心框</button>
+          <button class="mbtn" data-mode="freebox">自由拉框</button>
+          <button class="mbtn" data-mode="site">描繪基地</button>
+          <button class="mbtn" data-mode="building">補繪建物</button>
+        </div>
+        <div class="chips" id="sizePresets"></div>
+        <div class="row">
+          <label class="lbl">自訂邊長</label>
+          <input type="range" id="sizeRange" min="100" max="2000" step="10" value="350">
+          <span class="val" id="sizeVal">350m</span>
+        </div>
+        <div class="muted" id="drawnInfo"></div>
+        <button class="ghost small" id="clearDrawn" hidden>清除已描繪之基地與補繪建物</button>
+      </section>
+
+      <!-- 2 地形與道路 -->
+      <section class="sec">
+        <div class="sechead"><h2><span class="num">2</span>3D 地形與道路立體化</h2></div>
+
+        <label class="check">
+          <input type="checkbox" id="optDem">
+          <span>
+            <b>載入真實地形高程 (DEM) 與等高線</b>
+            <i>自動建立地形網格、等高線與點雲 CSV，建物與道路分段自動貼合坡度。</i>
+          </span>
+        </label>
+        <p class="src" id="demSrc">來源：台灣自動載入內政部 20m DTM（海外為 AWS Terrarium）</p>
+        <label class="filebtn">
+          <input type="file" id="demFile" accept=".asc,.grd,.txt,.csv,.xyz" hidden>
+          <span>匯入實測高程（內政部 DTM / CSV）</span>
+        </label>
+
+        <label class="check">
+          <input type="checkbox" id="optRoad3d" checked>
+          <span>
+            <b>道路立體化（高架橋 / 隧道 / 實體厚度）</b>
+            <i>依 OSM 車道寬度、bridge、tunnel 與 layer 自動分層抬升，產生斜坡銜接與簡化橋墩。</i>
+          </span>
+        </label>
+
+        <details class="adv">
+          <summary>進階建模參數（預設樓高、橋梁層高、等高線）</summary>
+          <div class="advgrid" id="advParams"></div>
+          <button class="ghost small" id="resetParams">回復預設值</button>
+        </details>
+      </section>
+
+      <!-- 3 地籍 -->
+      <section class="sec">
+        <div class="sechead collapsible" id="cadHead">
+          <h2><span class="num">3</span>台灣地籍圖系統與向量匯入</h2>
+          <span class="pill" id="regionPill">－</span>
+        </div>
+        <div id="cadBody">
+          <div class="coord">
+            <span class="ctag">WGS84</span>
+            <code id="coordWgs">－</code>
+            <button class="copy" data-copy="wgs" title="複製目前中心點 WGS84 經緯度">複製</button>
+          </div>
+          <div class="coord">
+            <span class="ctag">TWD97</span>
+            <code id="coordTwd">－</code>
+            <button class="copy" data-copy="twd" title="複製 TWD97 TM2 分帶公尺坐標 (E, N)">複製</button>
+          </div>
+
+          <div class="subhead"><span>官方地籍與使用分區圖台</span><em id="portalNote">已依位置排序</em></div>
+          <div id="portals"></div>
+          <button class="ghost small" id="morePortals">檢視全部 10 個全國與六都地籍系統</button>
+
+          <div class="subhead"><span>匯入外部地籍向量檔（DXF / GeoJSON）</span><em>自動辨識 TWD97</em></div>
+          <label class="drop" id="cadDrop">
+            <input type="file" id="cadFile" accept=".dxf,.geojson,.json" hidden>
+            <span class="dropmain">選擇地籍 DXF / GeoJSON 檔案</span>
+            <span class="dropsub">可將地政、測量或 CAD 匯出之地籍檔拖放至此，自動換算坐標並套疊至 2D 地圖、3D 場景與 DXF 的 CADASTRAL 圖層。</span>
+            <span class="tags"><em>.dxf</em><em>.geojson</em><em>CADASTRAL</em></span>
+          </label>
+          <div class="muted" id="cadInfo"></div>
+        </div>
+      </section>
+
+      <!-- 4 數據圖層 -->
+      <section class="sec">
+        <div class="sechead">
+          <h2><span class="num">4</span>數據圖層 Data Layers</h2>
+          <span class="pill" id="layerPill">5 已選</span>
+        </div>
+        <div id="dataLayers"></div>
+      </section>
+
+      <!-- 5 匯出 -->
+      <section class="sec">
+        <div class="sechead"><h2><span class="num">5</span>匯出格式 Export Format</h2></div>
+        <div class="tabs" id="fmtTabs">
+          <button class="tab on" data-fmt="dxf">DXF</button>
+          <button class="tab" data-fmt="glb">GLB</button>
+          <button class="tab" data-fmt="obj">OBJ</button>
+          <button class="tab" data-fmt="geojson">GeoJSON</button>
+        </div>
+
+        <div class="fmtbox" id="fmtDxf">
+          <div class="row2">
+            <label class="lbl">坐標原點</label>
+            <select id="coordMode">
+              <option value="local">基地中心為原點 (0,0)</option>
+              <option value="twd97">TWD97 TM2 絕對坐標</option>
+            </select>
+          </div>
+          <label class="check tight"><input type="checkbox" id="dxfTerrain" checked><span><b>輸出地形網格與等高線</b></span></label>
+          <label class="check tight"><input type="checkbox" id="dxfPng" checked><span><b>一併附帶對位底圖 PNG</b><i>精準裁切至 SITE_BBOX 四邊，檔名標示公尺寬高，供 Revit 1:1 定位套圖。</i></span></label>
+          <details class="adv">
+            <summary>Revit / Rhino 對位套圖指南</summary>
+            <ol class="guide">
+              <li><b>單位</b>：DXF 已鎖定公尺（$INSUNITS = 6），匯入時選公制即可 1:1 對位。</li>
+              <li><b>圖層</b>：含 SITE_BBOX、SITE_BOUNDARY、CADASTRAL、BUILDINGS、BUILDINGS_3D、BUILDINGS_CUSTOM、TREES、ROADS_EDGE、ROADS_CENTER、ROADS_BRIDGE、ROADS_TUNNEL、RAILWAYS_*、WATER、LANDUSE、AMENITY、TERRAIN 與 CONTOUR。</li>
+              <li><b>Revit 底圖 1:1 定位</b>：先「插入 → 匯入 CAD」選 DXF，定位方式選「自動 → 原點對原點」；再「插入 → 匯入影像」選對位底圖 PNG，將影像寬度設為檔名標示之公尺數（例如 350.00m），四邊對齊 SITE_BBOX 即精準套合。</li>
+              <li><b>Revit 地形編輯</b>：可用「地形實體 → 從匯入建立」勾選 TERRAIN 或 CONTOUR 圖層，或改用點雲 CSV 建立原生可編輯地形。</li>
+              <li><b>Rhino</b>：匯入時單位設為公尺，CPlane 原點即基地中心；TWD97 模式則請先確認檔案容差足以容納六位數坐標。</li>
+              <li><b>高程基準</b>：本地原點模式下 Z = 0 為基地中心地面高程，實際海拔請見匯出後顯示之基準值；TWD97 模式則直接輸出海拔。</li>
+            </ol>
+          </details>
+        </div>
+
+        <div class="fmtbox" id="fmtMesh" hidden>
+          <p class="muted">GLB 與 OBJ 直接輸出目前 3D 預覽中的量體、地形、道路與樹木，可匯入 SketchUp、Blender、Rhino、Twinmotion 等軟體。單位為公尺，原點為基地中心。</p>
+          <label class="check tight"><input type="checkbox" id="meshTerrain" checked><span><b>包含地形網格</b></span></label>
+        </div>
+
+        <div class="fmtbox" id="fmtGeo" hidden>
+          <p class="muted">GeoJSON 以 WGS84 經緯度輸出，含建物高度、樓層、道路寬度與橋隧屬性，可直接載入 QGIS 與 ArcGIS。</p>
+        </div>
+      </section>
+
+      <p class="foot">Data © OpenStreetMap contributors · 內政部國土測繪中心 WMTS · 內政部 20m DTM</p>
+    </div>
+
+    <div class="actions">
+      <button class="primary" id="btnBuild">擷取資料與建模</button>
+      <button class="ghost" id="btnExport">立即下載 DXF</button>
+      <button class="ghost" id="btnPng" title="單獨下載精準裁切至 SITE_BBOX 四邊之高解析對位底圖 PNG">下載對位底圖 PNG</button>
+    </div>
+  </aside>
+
+  <!-- ===================== 主區 ===================== -->
+  <main class="main">
+    <div class="topbar">
+      <button class="icon" id="toggleSide" title="收合側邊欄">☰</button>
+      <form class="search" id="searchForm">
+        <input type="text" id="searchInput" placeholder="搜尋地址、地標、座標或貼上 Google Maps 網址" autocomplete="off">
+        <button type="submit">定位</button>
+      </form>
+      <div class="menuwrap">
+        <button class="icon wide" id="btnLandmarks">精選地標 ▾</button>
+        <div class="menu" id="landmarkMenu" hidden></div>
+      </div>
+      <button class="icon wide" id="btnShare" title="複製目前地點與範圍的分享網址">分享連結</button>
+      <div class="viewtabs" id="viewTabs">
+        <button data-view="2d">2D 地圖</button>
+        <button class="on" data-view="split">分割檢視</button>
+        <button data-view="3d">3D 預覽</button>
+      </div>
+    </div>
+
+    <div class="panes" id="panes">
+      <!-- 2D -->
+      <section class="pane pane2d" id="pane2d">
+        <div id="map"></div>
+        <div class="ovl ovl-tl" id="baseBtns"></div>
+        <div class="ovl ovl-br">
+          <button class="chip" id="btnMassing">OSM 量體：開</button>
+          <div class="menuwrap">
+            <button class="chip" id="btnOverlays">地籍 / 分區圖層 ▾</button>
+            <div class="menu right up" id="overlayMenu" hidden></div>
+          </div>
+        </div>
+        <div class="ovl ovl-bc"><span class="hint" id="mapHint">點擊地圖移動擷取範圍中心框</span></div>
+        <div class="ovl ovl-bl"><span class="chip solid" id="scaleInfo">350m × 350m</span></div>
+      </section>
+
+      <!-- 3D -->
+      <section class="pane pane3d" id="pane3d">
+        <div id="view3d"></div>
+        <div class="ovl ovl-tl">
+          <button class="chip on" data-render="white">清爽白模</button>
+          <button class="chip" data-render="color">圖層分色</button>
+          <button class="chip on" id="btnEdges">邊線</button>
+          <button class="chip" id="btnShot" title="下載目前 3D 視角 PNG 截圖">截圖</button>
+        </div>
+        <div class="ovl ovl-tr texmodes" id="texModes"></div>
+        <div class="ovl ovl-ml">
+          <div class="slab">
+            <label>白模不透明</label>
+            <input type="range" id="opacity" min="20" max="100" value="100">
+            <span id="opacityVal">100%</span>
+          </div>
+          <div class="slab">
+            <label>太陽方位角</label>
+            <input type="range" id="sunAz" min="0" max="360" value="135">
+            <span id="sunAzVal">135°</span>
+          </div>
+          <div class="slab">
+            <label>太陽高度角</label>
+            <input type="range" id="sunAlt" min="5" max="85" value="48">
+            <span id="sunAltVal">48°</span>
+          </div>
+        </div>
+        <div class="ovl ovl-bl views">
+          <button class="chip" data-view3d="iso">等角鳥瞰</button>
+          <button class="chip" data-view3d="top">正俯視平面</button>
+          <button class="chip" data-view3d="street">街景人眼 1.7m</button>
+          <button class="chip" data-view3d="reset">重置視角</button>
+        </div>
+        <div class="ovl ovl-br">
+          <a class="chip link" id="linkGoogle3d" target="_blank" rel="noopener">Google 3D 對照</a>
+          <a class="chip link" id="linkStreet" target="_blank" rel="noopener">360° 街景</a>
+        </div>
+        <div class="ovl ovl-stats" id="stats3d"></div>
+      </section>
+    </div>
+
+    <div class="toastwrap" id="toasts"></div>
+    <div class="overlaybox" id="busy" hidden>
+      <div class="busycard">
+        <div class="spin"></div>
+        <h3 id="busyTitle">處理中</h3>
+        <p id="busyMsg">請稍候</p>
+      </div>
+    </div>
+  </main>
+</div>
+
+<!-- 函式庫一併放在 repo 內，不依賴外部 CDN，避免校園網路阻擋外站時整個工具失效 -->
+<script src="vendor/leaflet/leaflet.js"></script>
+<script src="vendor/proj4/proj4.js"></script>
+<script type="importmap">
+{
+  "imports": {
+    "three": "./vendor/three/three.module.js",
+    "three/addons/": "./vendor/three/addons/"
+  }
+}
+</script>
+<script type="module" src="js/app.js"></script>
+</body>
+</html>

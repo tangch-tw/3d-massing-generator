@@ -1,0 +1,100 @@
+# 3D 量體生成器　Massing Generator
+
+中國科技大學　規劃與設計學院　建築系　建築設計課程教學工具
+
+選取基地範圍後擷取 OpenStreetMap 向量資料與地形高程，於瀏覽器內建立真實街廓的 3D 量體，並輸出可直接進入 Revit、Rhino、SketchUp、Blender 與 QGIS 的檔案。全部運算在瀏覽器端完成，無後端、無資料庫、無需金鑰。
+
+---
+
+## 一、部署方式
+
+1. 在 GitHub 建立新的 repository（建議命名 `massing-generator`）。
+2. 將本資料夾內所有檔案（含 `vendor/` 目錄）上傳至 repository 根目錄。
+3. 進入 Settings → Pages，Source 選 `Deploy from a branch`，Branch 選 `main` 與 `/ (root)`，儲存。
+4. 約一分鐘後即可由 `https://<帳號>.github.io/<repo 名稱>/` 開啟。
+
+必須透過 http 或 https 開啟。直接以 `file://` 開啟本機 `index.html` 會因瀏覽器對 ES 模組的安全限制而無法運作。
+
+---
+
+## 二、檔案結構
+
+```
+index.html              主頁面
+css/style.css           樣式（配色與字體比照建築設計課程法規導航頁）
+js/config.js            資料來源、圖層、地籍圖台、精選地標與建模預設值
+js/util.js              坐標轉換（WGS84 / TWD97 TM2）、圖磚運算、幾何工具
+js/data.js              OSM 向量資料擷取與正規化
+js/terrain.js           地形高程、等高線與坡地貼合
+js/build.js             由 OSM 要素建立立體模型描述
+js/scene.js             three.js 3D 場景與渲染
+js/map2d.js             Leaflet 2D 地圖、套疊與描繪
+js/dxf.js               DXF 寫出器（AC1015）
+js/geojson.js           GeoJSON 輸出
+js/tiles.js             圖磚合成與對位底圖
+js/importers.js         地籍 DXF / GeoJSON 與實測高程匯入
+js/app.js               主程式與介面接線
+vendor/                 three.js、Leaflet、proj4（隨 repo 一併提供）
+```
+
+`vendor/` 目錄刻意不使用外部 CDN。校園網路若阻擋外站，工具仍可正常運作。
+
+---
+
+## 三、資料來源
+
+| 用途 | 來源 | 備註 |
+|---|---|---|
+| 向量資料 | OpenStreetMap API 0.6 | 主要來源，約五至八秒回應 |
+| 向量資料備援 | Overpass API 四個鏡像 | 主來源失敗或節點過多時自動切換 |
+| 地名搜尋 | Nominatim 與 Photon | 雙引擎，前者失敗自動改用後者 |
+| 台灣地形 | 內政部 20m DTM（terrain RGB 圖磚） | 最高 z13，約 17 公尺解析度，即該 DTM 原生精度 |
+| 海外地形 | AWS Terrarium | 最高 z15 |
+| 電子地圖、正射航照 | 內政部國土測繪中心 WMTS | EMAP、EMAP2、PHOTO2 |
+| 地籍與分區套疊 | 內政部國土測繪中心 WMTS | LANDSECT、nURBAN1、nURBAN2、LUIMAP、LAND_OPENDATA、BUILDX、Village、CITY、B5000 |
+| 全球衛星影像 | Esri World Imagery | 海外基地使用 |
+
+底圖預設為國土測繪中心通用電子圖。OpenStreetMap 官方圖磚有使用政策流量限制，整班同時操作時建議維持預設。
+
+---
+
+## 四、匯出格式
+
+### DXF（AC1015 / R2000）
+
+單位鎖定為公尺（`$INSUNITS = 6`）。可選擇以基地中心為原點，或輸出 TWD97 TM2 絕對坐標。
+
+圖層：`SITE_BBOX`、`SITE_BOUNDARY`、`CADASTRAL`、`CADASTRAL_TEXT`、`BUILDINGS`、`BUILDINGS_3D`、`BUILDINGS_CUSTOM`、`TREES`、`ROADS_EDGE`、`ROADS_CENTER`、`ROADS_BRIDGE`、`ROADS_TUNNEL`、`RAILWAYS_CENTER`、`RAILWAYS_BRIDGE`、`WATER`、`LANDUSE`、`AMENITY`、`TERRAIN`、`CONTOUR`、`CONTOUR_INDEX`。
+
+### 對位底圖 PNG
+
+精準裁切至 `SITE_BBOX` 四邊，檔名標示實際公尺寬高。Revit 匯入影像後將寬度設為檔名所標數值，四邊即與 `SITE_BBOX` 1:1 套合。
+
+### GLB、OBJ
+
+輸出目前 3D 預覽的量體、地形、道路與樹木，單位公尺，原點為基地中心。
+
+### GeoJSON
+
+WGS84 經緯度，含建物高度、樓層、道路寬度與橋隧屬性，可直接載入 QGIS 與 ArcGIS。
+
+---
+
+## 五、高程基準
+
+本地原點模式下，模型的 Z = 0 對應基地中心點的地面高程。該點實際海拔於匯出後的提示訊息中顯示，GeoJSON 則記於 `metadata.elevation_datum_m`。TWD97 模式直接輸出絕對海拔。
+
+---
+
+## 六、已知限制
+
+1. 建物高度取自 OSM 的 `height` 或 `building:levels` 標籤。台灣的 OSM 建物標高資料並不完整，無標籤者以預設層數推估，可於進階建模參數調整，或以「補繪建物」自行補上。
+2. 內政部 20m DTM 的 terrain RGB 圖磚由第三方開源專案轉製，並非官方服務，可能停止維護。屆時可改以「匯入實測高程」載入官方 DTM 檔案。
+3. 高架橋的斜坡銜接依 OSM 的 `bridge`、`tunnel` 與 `layer` 標籤推算，屬示意性質，不等同實際道路縱斷面。
+4. 匯入地籍 DXF 的坐標系統以數值範圍自動辨識，僅支援 TWD97 TM2 與 WGS84。TWD67 坐標需先行轉換。
+
+---
+
+## 七、授權與致謝
+
+地圖資料 © OpenStreetMap contributors（ODbL）。圖磚服務為內政部國土測繪中心免申請公開服務。three.js、Leaflet 與 proj4 依其原授權條款隨附於 `vendor/` 目錄。
