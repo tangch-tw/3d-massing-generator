@@ -114,18 +114,40 @@
         </div>
       </section>
 
-      <!-- 4 數據圖層 -->
+
+      <!-- 4 官方三維建物模型 LOD1 -->
       <section class="sec">
         <div class="sechead">
-          <h2><span class="num">4</span>數據圖層 Data Layers</h2>
+          <h2><span class="num">4</span>官方三維建物模型 LOD1</h2>
+          <span class="pill" id="lod1Pill">未匯入</span>
+        </div>
+        <p class="src">來源：內政部國土測繪中心「多維度國家空間資訊服務平臺」。全國約 480 萬棟建物均帶高度，可取代 OSM 建物作為周邊量體與遮蔭依據。臺北市不供應，須逕洽該府。</p>
+
+        <div class="subhead"><span>匯入 LOD1 建物模型（KMZ / KML）</span><em>自動解析 COLLADA</em></div>
+        <label class="drop" id="lod1Drop">
+          <input type="file" id="lod1File" accept=".kmz,.kml" hidden>
+          <span class="dropmain">選擇 LOD1 建物模型 KMZ / KML 檔案</span>
+          <span class="dropsub">請先在平臺以憑證登入並下載框選範圍，再將 KMZ 拖放至此。程式會解壓後讀取 doc.kml 的模型位置，再由 DAE 幾何取出頂面輪廓與實際高度。</span>
+          <span class="tags"><em>.kmz</em><em>.kml</em><em>BUILDINGS</em></span>
+        </label>
+        <div class="muted" id="lod1Info"></div>
+
+        <label class="check tight"><input type="checkbox" id="lod1Keep"><span><b>保留 OSM 建物作為補充</b><i>僅補上 LOD1 範圍內沒有涵蓋到的建物，預設關閉以避免同一棟重複量體。</i></span></label>
+        <button class="ghost small" id="lod1Clear" hidden>清除已匯入之 LOD1 建物</button>
+      </section>
+
+      <!-- 5 數據圖層 -->
+      <section class="sec">
+        <div class="sechead">
+          <h2><span class="num">5</span>數據圖層 Data Layers</h2>
           <span class="pill" id="layerPill">5 已選</span>
         </div>
         <div id="dataLayers"></div>
       </section>
 
-      <!-- 5 匯出 -->
+      <!-- 6 匯出 -->
       <section class="sec">
-        <div class="sechead"><h2><span class="num">5</span>匯出格式 Export Format</h2></div>
+        <div class="sechead"><h2><span class="num">6</span>匯出格式 Export Format</h2></div>
         <div class="tabs" id="fmtTabs">
           <button class="tab on" data-fmt="dxf">DXF</button>
           <button class="tab" data-fmt="glb">GLB</button>

@@ -13,6 +13,7 @@ import {
 import { fetchOsmData } from './data.js';
 import { Terrain } from './terrain.js';
 import { buildModel } from './build.js';
+import { importLod1 } from './lod1.js';
 import { modelToDxf } from './dxf.js';
 import { modelToGeoJson } from './geojson.js';
 import { composeBasemap, canvasToBlob } from './tiles.js';
@@ -41,6 +42,8 @@ const S = {
   params: { ...MODEL_DEFAULTS },
   texMode: 'none',
   cadastral: null,
+  lod1: null,
+  lod1Keep: false,
   importedElevation: null,
   model: null,
   data: null,
@@ -342,6 +345,17 @@ async function runBuild() {
     S.data = data;
     if (data.note) toast('資料來源已切換', data.note, 'warn');
 
+    /* 2-1 官方 LOD1 建物（若已匯入則取代或補充 OSM 建物） */
+    if (S.lod1) {
+      busyMsg('正在套用官方 LOD1 建物模型…');
+      const r = applyLod1(data, bbox);
+      if (r && r.used === 0) {
+        toast('LOD1 範圍不符', '目前擷取框不在已匯入的 LOD1 範圍內，本次仍使用 OSM 建物。請重新下載涵蓋此範圍的 KMZ。', 'warn');
+      } else if (r) {
+        toast('已套用 LOD1 建物', `${r.used} 棟官方模型` + (r.osmKept ? `，另補充 OSM ${r.osmKept} 棟` : '，已取代 OSM 建物'));
+      }
+    }
+
     /* 3 建模 */
     busyMsg('正在建構 3D 幾何…');
     const params = { ...S.params };
@@ -553,6 +567,88 @@ function crsLabel(crs) {
   return { wgs84: 'WGS84 經緯度', twd97_121: 'TWD97 TM2 121 分帶', twd97_119: 'TWD97 TM2 119 分帶', unknown: '未知' }[crs] || crs;
 }
 
+/* ---------- 官方三維建物模型 LOD1 ---------------------------------------- */
+
+async function importLod1File(file) {
+  if (!file) return;
+  const ext = (file.name.split('.').pop() || '').toLowerCase();
+  if (ext !== 'kmz' && ext !== 'kml') {
+    toast('檔案格式不符', '請選擇平臺下載的 .kmz，或自行解壓後的 .kml。', 'warn');
+    return;
+  }
+  busy(true, '匯入 LOD1 建物模型', file.name);
+  try {
+    // 以目前擷取框外擴 50% 為解析範圍，容許後續小幅平移
+    const b = map.bbox();
+    const padX = (b.east - b.west) * 0.5, padY = (b.north - b.south) * 0.5;
+    const bbox = { w: b.west - padX, e: b.east + padX, s: b.south - padY, n: b.north + padY };
+
+    const { buildings, stat } = await importLod1(file, {
+      bbox, levelHeight: S.params.levelHeight ?? 3.2,
+      onProgress: (d, t) => busyMsg(`正在解析建物幾何　${d} / ${t}`),
+    });
+
+    S.lod1 = { buildings, stat, fileName: file.name, bbox };
+    $('lod1Pill').textContent = `${buildings.length} 棟`;
+    $('lod1Clear').hidden = false;
+    $('lod1Info').textContent =
+      `已匯入 ${buildings.length} 棟（檔內共 ${stat.total} 棟，範圍內 ${stat.inBox} 棟）。`
+      + `高度 ${stat.minH.toFixed(1)} 至 ${stat.maxH.toFixed(1)} 公尺。`
+      + (stat.noGeom ? `有 ${stat.noGeom} 棟缺少可用幾何已略過。` : '')
+      + (stat.truncated ? '已達單次解析上限，僅取擷取框附近者。' : '')
+      + '請按「擷取資料與建模」套用。';
+    toast('LOD1 建物已匯入', `${buildings.length} 棟，最高 ${stat.maxH.toFixed(1)} 公尺`);
+  } catch (e) {
+    console.error(e);
+    toast('LOD1 匯入失敗', e.message, 'err');
+  } finally { busy(false); }
+}
+
+function clearLod1() {
+  S.lod1 = null;
+  $('lod1Pill').textContent = '未匯入';
+  $('lod1Info').textContent = '';
+  $('lod1Clear').hidden = true;
+  toast('已清除 LOD1 建物', '重新建模後將回到 OSM 建物來源。');
+}
+
+/**
+ * 以 LOD1 建物取代或補充 OSM 建物。
+ * 取代：僅用 LOD1。補充：保留重心不落在任何 LOD1 輪廓內的 OSM 建物。
+ */
+function applyLod1(data, bbox) {
+  if (!S.lod1) return null;
+  const inB = p => p.lon >= bbox.west && p.lon <= bbox.east && p.lat >= bbox.south && p.lat <= bbox.north;
+  const picked = S.lod1.buildings.filter(b => b.outer.some(inB));
+  if (!picked.length) return { used: 0, osmKept: data.buildings.length };
+
+  let osmKept = [];
+  if (S.lod1Keep) {
+    osmKept = data.buildings.filter(ob => {
+      const c = centroid(ob.outer);
+      return !picked.some(lb => pointInRing(c, lb.outer));
+    });
+  }
+  data.buildings = picked.concat(osmKept);
+  return { used: picked.length, osmKept: osmKept.length };
+}
+
+function centroid(ring) {
+  let x = 0, y = 0;
+  for (const p of ring) { x += p.lon; y += p.lat; }
+  return { lon: x / ring.length, lat: y / ring.length };
+}
+
+function pointInRing(pt, ring) {
+  let inside = false;
+  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+    const xi = ring[i].lon, yi = ring[i].lat, xj = ring[j].lon, yj = ring[j].lat;
+    if (((yi > pt.lat) !== (yj > pt.lat)) &&
+        (pt.lon < (xj - xi) * (pt.lat - yi) / ((yj - yi) || 1e-12) + xi)) inside = !inside;
+  }
+  return inside;
+}
+
 async function importElevation(file) {
   if (!file) return;
   busy(true, '匯入實測高程', file.name);
@@ -727,6 +823,15 @@ async function init() {
   $('optDem').onchange = e => { S.dem = e.target.checked; updateHash(); };
   $('optRoad3d').onchange = e => { S.road3d = e.target.checked; };
   $('demFile').onchange = e => { importElevation(e.target.files[0]); e.target.value = ''; };
+
+  /* 官方三維建物模型 LOD1 */
+  $('lod1File').onchange = e => { importLod1File(e.target.files[0]); e.target.value = ''; };
+  const ldrop = $('lod1Drop');
+  ['dragenter', 'dragover'].forEach(ev => ldrop.addEventListener(ev, e => { e.preventDefault(); ldrop.classList.add('hot'); }));
+  ['dragleave', 'drop'].forEach(ev => ldrop.addEventListener(ev, e => { e.preventDefault(); ldrop.classList.remove('hot'); }));
+  ldrop.addEventListener('drop', e => { const f = e.dataTransfer.files[0]; if (f) importLod1File(f); });
+  $('lod1Keep').onchange = e => { S.lod1Keep = e.target.checked; };
+  $('lod1Clear').onclick = () => clearLod1();
 
   /* 地籍 */
   $('cadFile').onchange = e => { importCadastral(e.target.files[0]); e.target.value = ''; };
