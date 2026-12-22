@@ -332,14 +332,17 @@ select{flex:1}
 }
 
 
-/* ---- 剖切列（v3.2）---- */
-.ovl-cut{
-  position:absolute; left:12px; bottom:58px;
-  display:flex; flex-direction:column; gap:6px; align-items:flex-start;
+/* ---- 視角與剖切（v3.2）----
+ * 視角列加入平面與四向立面後會折成兩行，若剖切列另外定位會與它重疊，
+ * 因此兩列併成同一個左下角直欄，由 flex 自行堆疊。 */
+.ovl-bl.viewstack{
+  flex-direction:column; align-items:flex-start; gap:6px;
+  max-width:min(64%, 700px);
 }
-.ovl-cut .cutrow{ display:flex; gap:6px; flex-wrap:wrap; }
+.viewstack .views{ display:flex; gap:5px; flex-wrap:wrap; max-width:100%; }
+.viewstack .cutbar{ display:flex; flex-direction:column; gap:6px; align-items:flex-start; }
+.viewstack .cutrow{ display:flex; gap:5px; flex-wrap:wrap; }
 .cutslab{ min-width:238px; }
-.views{ max-width:min(62%, 680px); flex-wrap:wrap; }
 
 
 /* ---- 量體指標（v3.2）---- */
