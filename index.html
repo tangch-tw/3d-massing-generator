@@ -275,16 +275,35 @@
           </div>
         </div>
         <div class="ovl ovl-bl views">
-          <button class="chip" data-view3d="iso">等角鳥瞰</button>
-          <button class="chip" data-view3d="top">正俯視平面</button>
+          <button class="chip on" data-view3d="iso">等角鳥瞰</button>
+          <button class="chip" data-view3d="plan">平面</button>
+          <button class="chip" data-view3d="south">南立面</button>
+          <button class="chip" data-view3d="east">東立面</button>
+          <button class="chip" data-view3d="north">北立面</button>
+          <button class="chip" data-view3d="west">西立面</button>
           <button class="chip" data-view3d="street">街景人眼 1.7m</button>
           <button class="chip" data-view3d="reset">重置視角</button>
+        </div>
+        <div class="ovl ovl-cut" id="cutBar">
+          <div class="cutrow">
+            <button class="chip on" data-cut="none">不剖切</button>
+            <button class="chip" data-cut="h">水平剖切</button>
+            <button class="chip" data-cut="v">垂直剖切</button>
+          </div>
+          <div class="slab cutslab" id="cutSlab" hidden>
+            <label id="cutLabel">切面高度</label>
+            <input type="range" id="cutPos" min="0" max="100" value="50">
+            <span id="cutVal">—</span>
+          </div>
         </div>
         <div class="ovl ovl-br">
           <a class="chip link" id="linkGoogle3d" target="_blank" rel="noopener">Google 3D 對照</a>
           <a class="chip link" id="linkStreet" target="_blank" rel="noopener">360° 街景</a>
         </div>
         <div class="ovl ovl-stats" id="stats3d"></div>
+        <div class="ovl ovl-metrics" id="metrics3d"></div>
+        <button class="chip ovl ovl-provbtn" id="btnProv" title="顯示各圖層的資料來源，以及有沒有納入指標計算">資料效力</button>
+        <div class="ovl ovl-prov" id="prov3d" hidden></div>
       </section>
     </div>
 
