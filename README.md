@@ -32,7 +32,7 @@ js/map2d.js             Leaflet 2D 地圖、套疊與描繪
 js/dxf.js               DXF 寫出器（AC1015）
 js/geojson.js           GeoJSON 輸出
 js/tiles.js             圖磚合成與對位底圖
-js/importers.js         地籍 DXF / GeoJSON 與實測高程匯入
+js/importers.js         圖資 DXF / GeoJSON 與實測高程匯入（地籍、分區、山坡地、等高線）
 js/app.js               主程式與介面接線
 vendor/                 three.js、Leaflet、proj4（隨 repo 一併提供）
 ```
@@ -64,7 +64,9 @@ vendor/                 three.js、Leaflet、proj4（隨 repo 一併提供）
 
 單位鎖定為公尺（`$INSUNITS = 6`）。可選擇以基地中心為原點，或輸出 TWD97 TM2 絕對坐標。
 
-圖層：`SITE_BBOX`、`SITE_BOUNDARY`、`CADASTRAL`、`CADASTRAL_TEXT`、`BUILDINGS`、`BUILDINGS_3D`、`BUILDINGS_CUSTOM`、`TREES`、`ROADS_EDGE`、`ROADS_CENTER`、`ROADS_BRIDGE`、`ROADS_TUNNEL`、`RAILWAYS_CENTER`、`RAILWAYS_BRIDGE`、`WATER`、`LANDUSE`、`AMENITY`、`TERRAIN`、`CONTOUR`、`CONTOUR_INDEX`。
+圖層：`SITE_BBOX`、`SITE_BOUNDARY`、`CADASTRAL`、`CADASTRAL_TEXT`、`ZONING`、`ZONING_TEXT`、`SLOPELAND`、`SLOPELAND_TEXT`、`CONTOUR_IMPORT`、`CONTOUR_IMPORT_TEXT`、`BUILDINGS`、`BUILDINGS_3D`、`BUILDINGS_CUSTOM`、`TREES`、`ROADS_EDGE`、`ROADS_CENTER`、`ROADS_BRIDGE`、`ROADS_TUNNEL`、`RAILWAYS_CENTER`、`RAILWAYS_BRIDGE`、`WATER`、`LANDUSE`、`AMENITY`、`TERRAIN`、`CONTOUR`、`CONTOUR_INDEX`。
+
+其中 `ZONING`、`SLOPELAND`、`CONTOUR_IMPORT` 為匯入圖資所產生，`CONTOUR_IMPORT` 的每條線保留原始高程（DXF group code 38）。
 
 ### 對位底圖 PNG
 
@@ -80,21 +82,42 @@ WGS84 經緯度，含建物高度、樓層、道路寬度與橋隧屬性，可�
 
 ---
 
-## 五、高程基準
+## 五、圖資匯入
+
+「台灣地籍圖系統與向量匯入」面板可載入 DXF 或 GeoJSON，匯入前先在「資料類型」選定下列之一：
+
+| 資料類型 | DXF 圖層 | 用途 |
+|---|---|---|
+| 地籍圖 | `CADASTRAL` | 地段界與地號標註 |
+| 都市計畫分區 | `ZONING` | 土地使用分區界線 |
+| 公告山坡地範圍 | `SLOPELAND` | 山坡地建築專章檢討 |
+| 等高線 | `CONTOUR_IMPORT` | 帶高程值，可作為地形來源 |
+
+匯入後面板會回報三件事，用來及早發現載錯檔案：坐標系統的辨識結果、檔案涵蓋範圍與目前基地框是否重疊及中心相距多少公尺、以及高程值域。範圍不重疊時該行以紅字顯示。
+
+等高線含高程值時會出現「以匯入的等高線作為地形來源」按鈕。按下後以等高線上的點內插成高程面，取代圖磚 DTM，再按「擷取資料與建模」即可重新產生地形。等高線的高程讀取同時支援 LWPOLYLINE 的固定高程（group code 38）與 3D POLYLINE 的逐點 Z 值。
+
+圖資來源可為地政或測量單位的成果，亦可為各縣市開放資料平臺釋出的 CAD 檔。無論來源為何，正式的分區認定、地籍界線與法規檢討，仍應以主管機關公告書圖為準。
+
+---
+
+## 六、高程基準
 
 本地原點模式下，模型的 Z = 0 對應基地中心點的地面高程。該點實際海拔於匯出後的提示訊息中顯示，GeoJSON 則記於 `metadata.elevation_datum_m`。TWD97 模式直接輸出絕對海拔。
 
 ---
 
-## 六、已知限制
+## 七、已知限制
 
 1. 建物高度取自 OSM 的 `height` 或 `building:levels` 標籤。台灣的 OSM 建物標高資料並不完整，無標籤者以預設層數推估，可於進階建模參數調整，或以「補繪建物」自行補上。
-2. 內政部 20m DTM 的 terrain RGB 圖磚由第三方開源專案轉製，並非官方服務，可能停止維護。屆時可改以「匯入實測高程」載入官方 DTM 檔案。
+2. 內政部 20m DTM 的 terrain RGB 圖磚由第三方開源專案轉製，並非官方服務，可能停止維護。屆時可改以「匯入實測高程」載入官方 DTM 檔案，或以「匯入圖資」載入等高線 DXF 後按「以匯入的等高線作為地形來源」，兩者皆不依賴該圖磚。
 3. 高架橋的斜坡銜接依 OSM 的 `bridge`、`tunnel` 與 `layer` 標籤推算，屬示意性質，不等同實際道路縱斷面。
-4. 匯入地籍 DXF 的坐標系統以數值範圍自動辨識，僅支援 TWD97 TM2 與 WGS84。TWD67 坐標需先行轉換。
+4. 匯入圖資的坐標系統以數值範圍自動辨識，僅支援 TWD97 TM2 與 WGS84。TWD67 坐標需先行轉換。
+5. 公告山坡地範圍的來源資料不含新北市、桃園市、臺中市、臺南市、高雄市，這五市請以各該市政府公告為準。
+6. 匯入的等高線內插成地形後，精度不會優於原始等高線本身；由 20 公尺網格 DTM 產製者，仍屬規劃參考等級，非實測成果。
 
 ---
 
-## 七、授權與致謝
+## 八、授權與致謝
 
 地圖資料 © OpenStreetMap contributors（ODbL）。圖磚服務為內政部國土測繪中心免申請公開服務。three.js、Leaflet 與 proj4 依其原授權條款隨附於 `vendor/` 目錄。

@@ -103,14 +103,26 @@
           <div id="portals"></div>
           <button class="ghost small" id="morePortals">檢視全部 10 個全國與六都地籍系統</button>
 
-          <div class="subhead"><span>匯入外部地籍向量檔（DXF / GeoJSON）</span><em>自動辨識 TWD97</em></div>
+          <div class="subhead"><span>匯入圖資向量檔（DXF / GeoJSON）</span><em>自動辨識 TWD97</em></div>
+          <div class="kindrow">
+            <label for="cadKind">資料類型</label>
+            <select id="cadKind">
+              <option value="cadastral">地籍圖</option>
+              <option value="zoning">都市計畫分區</option>
+              <option value="slopeland">公告山坡地範圍</option>
+              <option value="contour">等高線（含高程）</option>
+            </select>
+          </div>
+          <div class="muted" id="cadKindNote">地段界與地號標註</div>
           <label class="drop" id="cadDrop">
             <input type="file" id="cadFile" accept=".dxf,.geojson,.json" hidden>
-            <span class="dropmain">選擇地籍 DXF / GeoJSON 檔案</span>
-            <span class="dropsub">可將地政、測量或 CAD 匯出之地籍檔拖放至此，自動換算坐標並套疊至 2D 地圖、3D 場景與 DXF 的 CADASTRAL 圖層。</span>
-            <span class="tags"><em>.dxf</em><em>.geojson</em><em>CADASTRAL</em></span>
+            <span class="dropmain">選擇圖資 DXF / GeoJSON 檔案</span>
+            <span class="dropsub">先在上方選定資料類型，再將檔案拖放至此。坐標自動換算後套疊至 2D 地圖、3D 場景，並於重新建模後併入 DXF 的對應圖層。</span>
+            <span class="tags"><em>.dxf</em><em>.geojson</em><em id="cadKindTag">CADASTRAL</em></span>
           </label>
           <div class="muted" id="cadInfo"></div>
+          <div class="muted" id="cadFit"></div>
+          <button class="ghost small" id="cadToTerrain" hidden>以匯入的等高線作為地形來源</button>
         </div>
       </section>
 
