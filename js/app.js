@@ -435,6 +435,80 @@ async function applyTexture(id, { rebuild = true } = {}) {
   } finally { busy(false); }
 }
 
+/* ---------- 資料效力標示 --------------------------------------------------
+ * 同一個圖層在不同分頁可能一個有進計算、一個只是定位用，若不標出來，
+ * 使用者會把只供定位的圖層當成已納入分析。此處把每一類資料的來源與
+ * 「有沒有納入指標」直接列在畫面上，與手冊的效力分級同一套規矩。
+ * ---------------------------------------------------------------------- */
+function updateProvenance() {
+  const box = $('prov3d');
+  if (!box) return;
+  if (!S.model) { box.innerHTML = ''; return; }
+
+  const s = S.model.stats;
+  const items = [];
+
+  // 建物
+  if (S.lod1) {
+    items.push(['建物', `國土測繪中心 LOD1 ${S.lod1.buildings.length} 棟`, true]);
+    if ($('lod1Keep')?.checked) items.push(['補充建物', 'OSM（LOD1 未涵蓋處）', true]);
+  } else {
+    items.push(['建物', `OSM ${s.buildings} 棟`, true]);
+  }
+  if (s.customBuildings) items.push(['補繪建物', `${s.customBuildings} 棟`, true]);
+
+  // 地形
+  if (S.importedElevation) {
+    items.push(['地形', `匯入等高線 ${S.importedElevation.points.length.toLocaleString('zh-TW')} 點`, true]);
+  } else if (S.terrain && !S.terrain.flat) {
+    items.push(['地形', '內政部 20 公尺網格 DTM', true]);
+  } else {
+    items.push(['地形', '平坦假設', false]);
+  }
+
+  // 匯入圖資：只供定位與套疊，不進指標
+  const V = S.vectors || {};
+  const kindName = { cadastral: '段籍', zoning: '都市計畫分區', slopeland: '公告山坡地', contour: '等高線' };
+  for (const k of Object.keys(kindName)) {
+    if (!V[k]) continue;
+    const inCalc = (k === 'contour' && S.importedElevation);
+    items.push([kindName[k], inCalc ? '已作為地形來源' : '僅供套疊定位', !!inCalc]);
+  }
+
+  box.innerHTML =
+    `<div class="provhead">資料來源與效力</div>`
+    + items.map(([k, v, inCalc]) =>
+        `<div class="provrow"><span class="provk">${k}</span>`
+        + `<span class="provv">${v}</span>`
+        + `<span class="provtag ${inCalc ? 'yes' : 'no'}">${inCalc ? '已納入計算' : '未納入計算'}</span></div>`
+      ).join('');
+}
+
+/* ---------- 剖切標示 ---------- */
+
+/**
+ * 剖切面的實際位置要換算成公尺標在畫面上，學生才知道自己切在幾米。
+ * 水平剖切顯示切面相對基地中心高程的高度，垂直剖切顯示距基地中心的距離。
+ */
+function updateCutLabel() {
+  const slab = $('cutSlab');
+  if (!slab || slab.hidden || !viewer || !S.model) { if ($('cutVal')) $('cutVal').textContent = '—'; return; }
+  const mode = $$('[data-cut]').find(b => b.classList.contains('on'))?.dataset.cut || 'none';
+  const t = +$('cutPos').value / 100;
+  const ext = viewer.extent?.();
+  if (!ext) { $('cutVal').textContent = '—'; return; }
+  if (mode === 'h') {
+    $('cutLabel').textContent = '切面高度';
+    const y = ext.minY + (ext.maxY - ext.minY) * t;
+    const datum = S.terrain?.datum ?? 0;
+    $('cutVal').textContent = `${(y - datum).toFixed(1)} m`;
+  } else {
+    $('cutLabel').textContent = '剖線位置';
+    const half = ext.radius;
+    $('cutVal').textContent = `${(half * (1 - 2 * t)).toFixed(0)} m`;
+  }
+}
+
 /* ---------- 統計與連結 ---------- */
 
 function updateStats() {
@@ -455,6 +529,41 @@ function updateStats() {
     rows.push(['等高線', `${s.contourLines} 條`]);
   }
   box.innerHTML = rows.map(([k, v]) => `<span class="stat">${k} <b>${v}</b></span>`).join('');
+  updateMetrics();
+  updateProvenance();
+}
+
+/* ---------- 量體指標 ----------------------------------------------------
+ * 形式實驗室的做法是把每次調整後的指標即時標在畫面上，並註明哪些是算出來
+ * 的、哪些還沒重算。本工具沒有擬建量體可比，所以改標周邊現況的密度指標，
+ * 供基地分析直接引用，並一併標明樓層數有多少棟是回推的。
+ * ------------------------------------------------------------------- */
+function updateMetrics() {
+  const box = $('metrics3d');
+  if (!box) return;
+  const mt = S.model?.metrics;
+  if (!mt || !mt.count) { box.innerHTML = ''; return; }
+
+  const n0 = n => n.toLocaleString('zh-TW', { maximumFractionDigits: 0 });
+  const n1 = n => n.toLocaleString('zh-TW', { maximumFractionDigits: 1 });
+  const rows = [
+    ['建物底面積', `${n0(mt.footprint)} ㎡`],
+    ['推估樓地板', `${n0(mt.floorArea)} ㎡`],
+    ['量體體積', `${n0(mt.volume)} ㎥`],
+    ['平均高度', `${n1(mt.avgHeight)} m`],
+    ['範圍建蔽率', `${(mt.coverage * 100).toFixed(1)}%`],
+    ['範圍容積率', `${(mt.far * 100).toFixed(0)}%`],
+  ];
+  const guessPct = mt.count ? Math.round(mt.levelsGuessed / mt.count * 100) : 0;
+  const note = mt.levelsGuessed
+    ? `樓層數：${mt.levelsKnown} 棟有標註、${mt.levelsGuessed} 棟以層高回推（${guessPct}%）`
+    : `樓層數：${mt.levelsKnown} 棟均有標註`;
+
+  box.innerHTML =
+    rows.map(([k, v]) => `<span class="stat">${k} <b>${v}</b></span>`).join('')
+    + `<span class="stat warnstat">現況推估・非法定數值</span>`
+    + `<div class="metricnote">${note}。面積為 ${n0(mt.siteArea)} ㎡ 擷取範圍內合計，`
+    + `資料來源為 OSM 或國土測繪中心 LOD1，供基地分析參考，不得作為地政或建管的引用依據。</div>`;
 }
 
 function updateCameraLinks() {
@@ -992,7 +1101,31 @@ async function init() {
   };
   $('sunAz').oninput = e => { $('sunAzVal').textContent = e.target.value + '°'; viewer.setSun(+e.target.value, null); };
   $('sunAlt').oninput = e => { $('sunAltVal').textContent = e.target.value + '°'; viewer.setSun(null, +e.target.value); };
-  $$('[data-view3d]').forEach(b => b.onclick = () => viewer.setView(b.dataset.view3d));
+  $$('[data-view3d]').forEach(b => b.onclick = () => {
+    viewer.setView(b.dataset.view3d);
+    if (b.dataset.view3d !== 'reset') {
+      $$('[data-view3d]').forEach(x => x.classList.toggle('on', x === b));
+    }
+    updateCutLabel();
+  });
+
+  /* 剖切 */
+  $$('[data-cut]').forEach(b => b.onclick = () => {
+    const m = b.dataset.cut;
+    $$('[data-cut]').forEach(x => x.classList.toggle('on', x === b));
+    $('cutSlab').hidden = (m === 'none');
+    viewer.setClip(m, +$('cutPos').value / 100);
+    updateCutLabel();
+  });
+  $('btnProv').onclick = () => {
+    const box = $('prov3d');
+    box.hidden = !box.hidden;
+    $('btnProv').classList.toggle('on', !box.hidden);
+  };
+  $('cutPos').oninput = () => {
+    viewer.setClip(undefined, +$('cutPos').value / 100);
+    updateCutLabel();
+  };
 
   /* 初始狀態 */
   setView(S.view);

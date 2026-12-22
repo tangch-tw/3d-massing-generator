@@ -5,8 +5,45 @@
 
 import {
   openRing, ensureCCW, ensureCW, polylineLength, simplify, pointInPolygon,
-  clipSegment, clipPolygonToBox,
+  clipSegment, clipPolygonToBox, signedArea,
 } from './util.js';
+
+/* ---------- 量體指標 ----------------------------------------------------
+ * 由已建好的量體回推基地周邊的密度指標，供基地分析引用。
+ * 這些數字來自 OSM 或 LOD1 的輪廓與高度，是現況推估，不是地政或建管的
+ * 法定數值；樓層數缺漏時以層高回推，回推的棟數另外計數並標示出來，
+ * 讓使用者知道有多少比例是估的。
+ * ------------------------------------------------------------------- */
+function ringArea(ring) { return Math.abs(signedArea(ring)); }
+
+function buildingMetrics(list, siteArea, floorH) {
+  let foot = 0, floor = 0, vol = 0, hw = 0;
+  let levelsKnown = 0, levelsGuessed = 0;
+  for (const b of list) {
+    let a = ringArea(b.outer);
+    for (const r of (b.inners || [])) a -= ringArea(r);
+    if (!(a > 0)) continue;
+    const h = Math.max(0, b.height || 0);
+    let lv = b.levels;
+    if (lv > 0) levelsKnown++;
+    else { lv = Math.max(1, Math.round(h / floorH)); levelsGuessed++; }
+    foot += a;
+    floor += a * lv;
+    vol += a * h;
+    hw += a * h;
+  }
+  const avgH = foot > 0 ? hw / foot : 0;
+  return {
+    count: list.length,
+    footprint: foot,
+    floorArea: floor,
+    volume: vol,
+    avgHeight: avgH,
+    levelsKnown, levelsGuessed,
+    coverage: siteArea > 0 ? foot / siteArea : 0,     // 範圍內建蔽率（現況推估）
+    far: siteArea > 0 ? floor / siteArea : 0,         // 範圍內容積率（現況推估）
+  };
+}
 
 /* ---------- 裁切至擷取範圍 ---------------------------------------------
  * 穿越基地的長路線與大面積分區若整條輸出，會讓 DXF 的圖面範圍遠超過基地，
@@ -334,6 +371,9 @@ export function buildModel(data, proj, terrain, size, params, extras = {}) {
 
   /* --- 統計 --- */
   const allB = m.buildings.concat(m.customBuildings);
+  const siteArea = (box.maxX - box.minX) * (box.maxY - box.minY);
+  m.metrics = buildingMetrics(allB, siteArea, (params?.levelHeight || 3.2));
+  m.metrics.siteArea = siteArea;
   m.stats = {
     maxTop: allB.length ? Math.max(...allB.map(b => b.top)) : 0,
     buildings: m.buildings.length,
@@ -356,4 +396,4 @@ export function buildModel(data, proj, terrain, size, params, extras = {}) {
   return m;
 }
 
-export { bboxOf, toXY, pointInPolygon };
+export { bboxOf, toXY, pointInPolygon, buildingMetrics };
