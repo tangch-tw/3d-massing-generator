@@ -274,7 +274,8 @@
             <span id="sunAltVal">48°</span>
           </div>
         </div>
-        <div class="ovl ovl-bl views">
+        <div class="ovl ovl-bl viewstack">
+        <div class="views">
           <button class="chip on" data-view3d="iso">等角鳥瞰</button>
           <button class="chip" data-view3d="plan">平面</button>
           <button class="chip" data-view3d="south">南立面</button>
@@ -284,7 +285,7 @@
           <button class="chip" data-view3d="street">街景人眼 1.7m</button>
           <button class="chip" data-view3d="reset">重置視角</button>
         </div>
-        <div class="ovl ovl-cut" id="cutBar">
+        <div class="cutbar" id="cutBar">
           <div class="cutrow">
             <button class="chip on" data-cut="none">不剖切</button>
             <button class="chip" data-cut="h">水平剖切</button>
@@ -295,6 +296,7 @@
             <input type="range" id="cutPos" min="0" max="100" value="50">
             <span id="cutVal">—</span>
           </div>
+        </div>
         </div>
         <div class="ovl ovl-br">
           <a class="chip link" id="linkGoogle3d" target="_blank" rel="noopener">Google 3D 對照</a>
