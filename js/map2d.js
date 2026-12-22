@@ -291,6 +291,35 @@ export class Map2D {
     }
   }
 
+  /** 一次描繪全部匯入圖資（地籍、分區、山坡地範圍、等高線） */
+  setVectors(vectors, proj) {
+    this.cadastralLayer.clearLayers();
+    if (!vectors) return;
+    for (const kind of ['slopeland', 'zoning', 'contour', 'cadastral']) {
+      const v = vectors[kind];
+      if (!v || !v.lines) continue;
+      const spec = v.spec || {};
+      const opt = {
+        color: spec.color || '#8a6000',
+        weight: spec.weight || 1.4,
+        fillOpacity: kind === 'slopeland' ? 0.12 : 0,
+        fillColor: spec.color || '#5e7355',
+      };
+      for (const f of v.lines) {
+        const pts = f.pts.map(p => { const ll = proj.toLonLat(p.x, p.y); return [ll.lat, ll.lon]; });
+        if (pts.length < 2) continue;
+        (f.closed ? L.polygon(pts, opt) : L.polyline(pts, opt)).addTo(this.cadastralLayer);
+      }
+      for (const t of (v.labels || [])) {
+        const ll = proj.toLonLat(t.x, t.y);
+        L.marker([ll.lat, ll.lon], {
+          icon: L.divIcon({ className: 'cad-label', html: `<span>${escapeHtml(t.text)}</span>`, iconSize: null }),
+          interactive: false,
+        }).addTo(this.cadastralLayer);
+      }
+    }
+  }
+
   invalidate() { setTimeout(() => this.map.invalidateSize(), 60); }
 }
 

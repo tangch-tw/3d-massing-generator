@@ -94,7 +94,7 @@ export function parseDxf(text) {
       if (pendingVertex && cur) { cur.pts.push(pendingVertex); pendingVertex = null; }
       flush();
       if (['LWPOLYLINE', 'POLYLINE', 'LINE', 'POINT', 'TEXT', 'MTEXT'].includes(val)) {
-        cur = { type: val, layer: '0', pts: [], closed: false, text: null, height: 2 };
+        cur = { type: val, layer: '0', pts: [], closed: false, text: null, height: 2, elev: null };
         vertexMode = (val === 'POLYLINE');
         inEntities = true;
       } else {
@@ -106,6 +106,7 @@ export function parseDxf(text) {
 
     switch (code) {
       case 8: cur.layer = val; break;
+      case 38: cur.elev = parseFloat(val); break;   // LWPOLYLINE 固定高程
       case 70: if (cur.type === 'LWPOLYLINE') cur.closed = (parseInt(val, 10) & 1) === 1;
                else if (cur.type === 'POLYLINE') cur.closed = (parseInt(val, 10) & 1) === 1;
                break;
@@ -275,4 +276,127 @@ export async function readDxfSmart(file) {
     r.onerror = () => rej(new Error('檔案讀取失敗'));
     r.readAsText(file, 'utf-8');
   });
+}
+
+
+/* =========================================================================
+ * 圖資類型與通用向量匯入
+ *   原本只支援地籍，改為可指定類型，各自進對應的 DXF 圖層與顏色。
+ * ========================================================================= */
+
+export const VECTOR_KINDS = {
+  cadastral: {
+    id: 'cadastral', label: '地籍圖',
+    dxfLayer: 'CADASTRAL', textLayer: 'CADASTRAL_TEXT',
+    color: '#8a6000', weight: 1.4,
+    note: '地段界與地號標註',
+  },
+  zoning: {
+    id: 'zoning', label: '都市計畫分區',
+    dxfLayer: 'ZONING', textLayer: 'ZONING_TEXT',
+    color: '#1b4f72', weight: 1.6,
+    note: '土地使用分區界線，僅供規劃參考，正式認定以主管機關公告書圖為準',
+  },
+  slopeland: {
+    id: 'slopeland', label: '公告山坡地範圍',
+    dxfLayer: 'SLOPELAND', textLayer: 'SLOPELAND_TEXT',
+    color: '#5e7355', weight: 2.0,
+    note: '新北市、桃園市、臺中市、臺南市、高雄市未提供，請以各該市政府公告為準',
+  },
+  contour: {
+    id: 'contour', label: '等高線',
+    dxfLayer: 'CONTOUR_IMPORT', textLayer: 'CONTOUR_IMPORT_TEXT',
+    color: '#8c4a3a', weight: 1.0,
+    note: '帶高程值，可作為地形來源取代圖磚 DTM',
+  },
+};
+
+/**
+ * 將解析結果轉為指定類型的向量圖層。
+ * 與 toCadastral 的差別：保留每點高程、計算外接矩形與高程值域。
+ */
+export function toVectorLayer(parsed, proj, kind = 'cadastral') {
+  const spec = VECTOR_KINDS[kind] || VECTOR_KINDS.cadastral;
+  const crs = detectCRS(parsed.samples);
+  const map = makeCoordMapper(crs, proj);
+  const lines = [], labels = [];
+  let zMin = Infinity, zMax = -Infinity, zCount = 0;
+  let xMin = Infinity, xMax = -Infinity, yMin = Infinity, yMax = -Infinity;
+
+  const grow = (x, y) => {
+    if (x < xMin) xMin = x; if (x > xMax) xMax = x;
+    if (y < yMin) yMin = y; if (y > yMax) yMax = y;
+  };
+
+  for (const e of parsed.entities) {
+    if (e.text != null && e.pts.length) {
+      const q = map(e.pts[0].x, e.pts[0].y);
+      labels.push({ x: q.x, y: q.y, text: e.text, height: e.height || 2 });
+      grow(q.x, q.y);
+      continue;
+    }
+    if (e.pts.length < 2) continue;
+    const pts = e.pts.map(pt => {
+      const q = map(pt.x, pt.y);
+      let z = Number.isFinite(pt.z) ? pt.z : (Number.isFinite(e.elev) ? e.elev : null);
+      if (z != null) {
+        if (z < zMin) zMin = z;
+        if (z > zMax) zMax = z;
+        zCount++;
+      }
+      grow(q.x, q.y);
+      return { x: q.x, y: q.y, z };
+    });
+    lines.push({
+      pts, closed: !!e.closed, layer: e.layer,
+      elev: Number.isFinite(e.elev) ? e.elev : null,
+    });
+  }
+
+  const any = lines.length > 0 || labels.length > 0;
+  return {
+    kind: spec.id, spec, lines, labels, crs,
+    count: lines.length + labels.length,
+    bbox: any ? { xMin, xMax, yMin, yMax } : null,
+    zRange: (zCount > 0 && zMax > zMin) ? { min: zMin, max: zMax, count: zCount } : null,
+  };
+}
+
+/**
+ * 由等高線圖層取出帶高程的點，供 Terrain.loadFromPoints 內插成高程面。
+ * 點數過多時等距抽樣，避免瀏覽器負擔過重。
+ */
+export function contourToPoints(layer, maxPts = 60000) {
+  const out = [];
+  if (!layer || !layer.lines || !layer.lines.length) return out;
+  let total = 0;
+  for (const ln of layer.lines) for (const p of ln.pts) if (p.z != null) total++;
+  if (!total) return out;
+  const stride = Math.max(1, Math.ceil(total / maxPts));
+  let i = 0;
+  for (const ln of layer.lines) {
+    for (const p of ln.pts) {
+      if (p.z == null) continue;
+      if (i++ % stride) continue;
+      out.push({ x: p.x, y: p.y, z: p.z });
+    }
+  }
+  return out;
+}
+
+/**
+ * 匯入後的對位檢查：判斷檔案範圍是否與目前基地框重疊。
+ * halfW、halfH 為基地框的半寬與半高（公尺，本地坐標）。
+ */
+export function checkVectorFit(layer, halfW, halfH) {
+  const b = layer && layer.bbox;
+  if (!b) return { ok: false, empty: true };
+  const overlap = !(b.xMax < -halfW || b.xMin > halfW || b.yMax < -halfH || b.yMin > halfH);
+  const cx = (b.xMin + b.xMax) / 2, cy = (b.yMin + b.yMax) / 2;
+  return {
+    ok: overlap, empty: false, overlap,
+    width: b.xMax - b.xMin,
+    height: b.yMax - b.yMin,
+    offset: Math.hypot(cx, cy),
+  };
 }

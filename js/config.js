@@ -7,7 +7,7 @@
 export const APP = {
   name: '進階 3D 量體生成器',
   subtitle: 'Massing Generator｜BIM / 3D',
-  version: 'v3.0',
+  version: 'v3.1',
 };
 
 /* ---------- 資料來源 ------------------------------------------------- */

@@ -220,6 +220,22 @@ export function modelToDxf(model, opt = {}) {
     w.lwpolyline('SITE_BOUNDARY', flat(model.siteBoundary.ring), model.siteBoundary.z + zShift, true);
   }
 
+  /* --- 匯入圖資：分區、山坡地範圍、等高線 --- */
+  for (const kind of ['zoning', 'slopeland', 'contour']) {
+    const v = model.vectors && model.vectors[kind];
+    if (!v || !v.lines) continue;
+    const lay = (v.spec && v.spec.dxfLayer) || kind.toUpperCase();
+    const tlay = (v.spec && v.spec.textLayer) || (lay + '_TEXT');
+    for (const f of v.lines) {
+      // 等高線保留原高程，其他圖資壓在基準面
+      const z = (f.pts[0] && f.pts[0].z != null) ? f.pts[0].z : zShift;
+      w.lwpolyline(lay, flat(f.pts), z, !!f.closed);
+    }
+    for (const t of (v.labels || [])) {
+      w.text(tlay, t.x + shiftX, t.y + shiftY, zShift, t.text, t.height || 2);
+    }
+  }
+
   /* --- 匯入地籍 --- */
   if (model.cadastral) {
     for (const f of (model.cadastral.lines || [])) {

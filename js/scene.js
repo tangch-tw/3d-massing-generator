@@ -209,6 +209,29 @@ export class Viewer {
       }
     }
 
+    /* 匯入的其他圖資：分區、山坡地範圍、等高線 */
+    for (const kind of ['zoning', 'slopeland', 'contour']) {
+      const v = model.vectors?.[kind];
+      if (!v?.lines?.length) continue;
+      const pts = [];
+      for (const f of v.lines) {
+        for (let i = 1; i < f.pts.length; i++) {
+          const a = f.pts[i - 1], b = f.pts[i];
+          // 等高線本身帶高程，直接用其 Z；其他圖資貼在地形面上
+          const za = (a.z != null) ? a.z : (model.terrain?.sample(a.x, a.y) ?? 0) + 0.3;
+          const zb = (b.z != null) ? b.z : (model.terrain?.sample(b.x, b.y) ?? 0) + 0.3;
+          pts.push(a.x, za, -a.y, b.x, zb, -b.y);
+        }
+      }
+      if (!pts.length) continue;
+      const g = new THREE.BufferGeometry();
+      g.setAttribute('position', new THREE.Float32BufferAttribute(pts, 3));
+      const col = parseInt((v.spec?.color || '#888888').slice(1), 16);
+      const l = new THREE.LineSegments(g, new THREE.LineBasicMaterial({ color: col }));
+      l.name = v.spec?.dxfLayer || kind.toUpperCase();
+      this.root.add(l);
+    }
+
     this.fit();
     return this;
   }

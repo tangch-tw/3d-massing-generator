@@ -21,6 +21,7 @@ import { Map2D } from './map2d.js';
 import {
   parseDxf, parseGeoJson, toCadastral, parseAsciiGrid, parsePointCloud,
   elevationToLocal, readFileText, readDxfSmart,
+  VECTOR_KINDS, toVectorLayer, contourToPoints, checkVectorFit,
 } from './importers.js';
 
 const $ = id => document.getElementById(id);
@@ -42,6 +43,7 @@ const S = {
   params: { ...MODEL_DEFAULTS },
   texMode: 'none',
   cadastral: null,
+  vectors: { cadastral: null, zoning: null, slopeland: null, contour: null },
   lod1: null,
   lod1Keep: false,
   importedElevation: null,
@@ -369,7 +371,7 @@ async function runBuild() {
     }));
 
     const model = buildModel(data, proj, terrain, { w: sizeW, h: sizeH }, params,
-      { siteBoundary, customBuildings, cadastral: S.cadastral });
+      { siteBoundary, customBuildings, cadastral: S.cadastral, vectors: S.vectors });
     S.model = model;
 
     /* 4 地面貼圖 */
@@ -381,7 +383,7 @@ async function runBuild() {
 
     /* 6 2D 套疊 */
     map.setMassing(model.buildings, proj);
-    if (S.cadastral) map.setCadastral(S.cadastral, proj);
+    map.setVectors(S.vectors, proj);
 
     updateStats();
     updateHash();
@@ -537,9 +539,10 @@ async function downloadBasemapPng(nameBase) {
  * 檔案匯入
  * ========================================================================= */
 
-async function importCadastral(file) {
+async function importVector(file, kind) {
   if (!file) return;
-  busy(true, '匯入地籍向量', file.name);
+  const spec = VECTOR_KINDS[kind] || VECTOR_KINDS.cadastral;
+  busy(true, `匯入${spec.label}`, file.name);
   try {
     const proj = S.proj || makeLocalProjector(S.center.lon, S.center.lat);
     S.proj = proj;
@@ -547,20 +550,85 @@ async function importCadastral(file) {
     const text = ext === 'dxf' ? await readDxfSmart(file) : await readFileText(file);
     const parsed = ext === 'dxf' ? parseDxf(text) : parseGeoJson(text);
     if (!parsed.entities.length) throw new Error('檔案中沒有可辨識的線段或文字實體');
-    const cad = toCadastral(parsed, proj);
-    if (cad.crs === 'unknown') {
+
+    const layer = toVectorLayer(parsed, proj, spec.id);
+    if (!layer.count) throw new Error('檔案中沒有可用的幾何');
+    if (layer.crs === 'unknown') {
       toast('坐標系統無法判定', '已直接視為公尺平面坐標套疊，若位置明顯偏移請確認原檔坐標系統。', 'warn');
     }
-    S.cadastral = cad;
-    map.setCadastral(cad, proj);
-    $('cadInfo').textContent =
-      `已匯入 ${cad.lines.length} 條地籍線、${cad.labels.length} 個地號標註，坐標系統辨識為 ${crsLabel(cad.crs)}。重新建模後將併入 DXF 的 CADASTRAL 圖層。`;
-    toast('地籍資料已匯入', `${cad.count} 個要素，${crsLabel(cad.crs)}`);
-    if (S.model) { S.model.cadastral = cad; viewer.build(S.model); }
+
+    S.vectors[spec.id] = layer;
+    if (spec.id === 'cadastral') S.cadastral = layer;
+    map.setVectors(S.vectors, proj);
+
+    /* 對位檢查：範圍是否與目前基地框重疊 */
+    const half = (S.sizeM || 800) / 2;
+    const fit = checkVectorFit(layer, half, half);
+    const fitEl = $('cadFit');
+    if (fitEl) {
+      fitEl.textContent = fit.empty
+        ? '檔案沒有有效範圍。'
+        : fit.overlap
+          ? `涵蓋 ${Math.round(fit.width)} × ${Math.round(fit.height)} 公尺，與目前基地框重疊，中心相距 ${Math.round(fit.offset)} 公尺。`
+          : `涵蓋 ${Math.round(fit.width)} × ${Math.round(fit.height)} 公尺，與目前基地框沒有重疊，中心相距 ${Math.round(fit.offset)} 公尺。請確認是否載到別的基地，或原檔為不同分帶。`;
+      fitEl.style.color = (fit.overlap || fit.empty) ? '' : '#8c2f39';
+    }
+
+    const zMsg = layer.zRange
+      ? `高程值域 ${layer.zRange.min.toFixed(1)} 至 ${layer.zRange.max.toFixed(1)} 公尺。`
+      : '檔案不含高程值。';
+    const info = $('cadInfo');
+    if (info) {
+      info.textContent = `已匯入${spec.label} ${layer.lines.length} 條線、${layer.labels.length} 個標註，` +
+        `坐標系統辨識為 ${crsLabel(layer.crs)}。${zMsg}重新建模後併入 DXF 的 ${spec.dxfLayer} 圖層。`;
+    }
+
+    /* 等高線可作為地形來源 */
+    const btn = $('cadToTerrain');
+    if (btn) {
+      if (spec.id === 'contour' && layer.zRange) {
+        btn.hidden = false;
+        btn.onclick = applyContourTerrain;
+      } else if (spec.id === 'contour') {
+        btn.hidden = true;
+        toast('等高線沒有高程值', '線段沒有 Z 值也沒有固定高程，無法作為地形來源。', 'warn');
+      }
+    }
+
+    toast(`${spec.label}已匯入`, `${layer.count} 個要素，${crsLabel(layer.crs)}`);
+    if (S.model) {
+      S.model.vectors = S.vectors;
+      S.model.cadastral = S.vectors.cadastral;
+      viewer.build(S.model);
+    }
   } catch (e) {
     console.error(e);
-    toast('地籍匯入失敗', e.message, 'err');
+    toast('圖資匯入失敗', e.message, 'err');
   } finally { busy(false); }
+}
+
+/** 以匯入的等高線取代圖磚 DTM，作為地形高程來源 */
+function applyContourTerrain() {
+  const layer = S.vectors.contour;
+  if (!layer || !layer.zRange) return;
+  const pts = contourToPoints(layer);
+  if (pts.length < 50) {
+    toast('等高線點數不足', '可用的高程點少於 50 個，無法內插成地形面。', 'warn');
+    return;
+  }
+  S.importedElevation = { points: pts, crs: layer.crs };
+  const dem = $('optDem');
+  if (dem) { dem.checked = true; S.dem = true; }
+  updateDemSrc();
+  toast('地形來源已改為匯入的等高線',
+    `${pts.length.toLocaleString('zh-TW')} 個高程點，值域 ${layer.zRange.min.toFixed(1)} 至 ` +
+    `${layer.zRange.max.toFixed(1)} 公尺。請按「擷取資料與建模」重新產生地形。`);
+}
+
+/** 沿用舊呼叫名稱，依介面選定的類型分派 */
+function importCadastral(file) {
+  const sel = $('cadKind');
+  return importVector(file, (sel && sel.value) || 'cadastral');
 }
 
 function crsLabel(crs) {
@@ -839,6 +907,16 @@ async function init() {
   ['dragenter', 'dragover'].forEach(ev => drop.addEventListener(ev, e => { e.preventDefault(); drop.classList.add('hot'); }));
   ['dragleave', 'drop'].forEach(ev => drop.addEventListener(ev, e => { e.preventDefault(); drop.classList.remove('hot'); }));
   drop.addEventListener('drop', e => { const f = e.dataTransfer.files[0]; if (f) importCadastral(f); });
+  const kindSel = $('cadKind');
+  if (kindSel) {
+    kindSel.onchange = () => {
+      const spec = VECTOR_KINDS[kindSel.value] || VECTOR_KINDS.cadastral;
+      const note = $('cadKindNote'); if (note) note.textContent = spec.note;
+      const tag = $('cadKindTag'); if (tag) tag.textContent = spec.dxfLayer;
+      const btn = $('cadToTerrain');
+      if (btn) btn.hidden = !(kindSel.value === 'contour' && S.vectors.contour && S.vectors.contour.zRange);
+    };
+  }
   $('morePortals').onclick = () => { portalsExpanded = !portalsExpanded; renderPortals(); };
   $('cadHead').onclick = () => { const b = $('cadBody'); b.hidden = !b.hidden; };
   $$('.copy').forEach(b => b.onclick = async () => {

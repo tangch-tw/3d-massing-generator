@@ -161,6 +161,7 @@ export function buildModel(data, proj, terrain, size, params, extras = {}) {
     waters: [], landuse: [], amenities: [],
     trees: [], contours: [], terrainGrid: null,
     siteBoundary: null, cadastral: extras.cadastral || null,
+    vectors: extras.vectors || null,
     stats: {},
   };
 
